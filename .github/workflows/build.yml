@@ -1,0 +1,77 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Build Brophet-10 for Mac (AU + VST3 + app + installer)
+    # Intel image: GitHub's arm64 Macs are often queued for long. The build is universal either way.
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (universal arm64 + x86_64)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+      - name: Sound engine tests
+        run: |
+          TEST=$(find build -path '*BrophetRenderTest_artefacts*' -type f -perm -u+x -name BrophetRenderTest | head -1)
+          "$TEST" brophet-10-demo.wav
+      - name: Ad-hoc sign
+        run: |
+          cd build/Brophet10_artefacts/Release
+          codesign --force --deep --sign - AU/Brophet-10.component
+          codesign --force --deep --sign - VST3/Brophet-10.vst3
+          codesign --force --deep --sign - Standalone/Brophet-10.app
+      - name: Validate Audio Unit (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/Brophet10_artefacts/Release/AU/Brophet-10.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -a | grep -i brophet || true
+          auval -strict -v aumu Bp10 Bro1
+      - name: Build installer (.pkg)
+        run: |
+          VERSION=$(grep -m1 -E '^project\(Brophet10 VERSION' CMakeLists.txt | sed -E 's/.*VERSION ([0-9.]+).*/\1/')
+          mkdir -p dist/Brophet-10
+          bash installer/macos/build-pkg.sh build/Brophet10_artefacts/Release "$VERSION" dist/Brophet-10/Brophet-10-Installer.pkg
+          cp INSTALL.md dist/Brophet-10/
+      - name: Demo of the patches (AAC)
+        run: afconvert -f m4af -d aac -b 160000 brophet-10-demo.wav dist/Brophet-10/Brophet-10-Demo.m4a
+      # GitHub zips this folder once: the download holds the installer, INSTALL.md and the demo.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Brophet-10-macOS
+          path: dist/Brophet-10/
+
+  publish:
+    name: Update the download page
+    # On main: copies download-page/ to github.com/bhojland-dev/brophet-10-download, and publishes a
+    # version there once, the first time its number (project(Brophet10 VERSION x.y.z) in
+    # CMakeLists.txt) reaches main. Release notes: CHANGELOG.md. See tools/release/publish.sh.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Brophet-10-macOS
+          path: artifacts
+      - name: Publish to github.com/bhojland-dev/brophet-10-download
+        env:
+          GH_TOKEN: ${{ secrets.DOWNLOAD_REPO_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::DOWNLOAD_REPO_TOKEN is not set, so the download page was not updated"
+            exit 0
+          fi
+          bash tools/release/publish.sh artifacts
