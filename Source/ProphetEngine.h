@@ -28,6 +28,18 @@ namespace brophet
 
     namespace detail
     {
+        // Output gain: one key at the default VOLUME peaks around -9 dBFS, like a hardware synth
+        // into a line input. Before 0.1.1 it came out about 9.5 dB lower.
+        constexpr float outputGain = 2.0f;
+
+        // The output stage: clean up to 0.6, then a smooth knee up to 0.98 (-0.2 dBFS).
+        inline float softLimit (float x)
+        {
+            const float a = std::abs (x);
+            if (a <= 0.6f) return x;
+            return std::copysign (0.6f + 0.38f * std::tanh ((a - 0.6f) / 0.38f), x);
+        }
+
         inline float polyBlep (float t, float dt)
         {
             if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
@@ -488,9 +500,7 @@ namespace brophet
                 }
                 // DC blocker, volume, and the output stage's gentle limit.
                 const float yy = y - dcX + 0.9995f * dc; dcX = y; dc = yy;
-                float out = yy * vol * vol * 1.6f;
-                out = std::tanh (out * 0.9f) / 0.9f;
-                out = juce::jlimit (-0.98f, 0.98f, out);
+                const float out = detail::softLimit (yy * vol * vol * 1.6f * detail::outputGain);
                 if (right != nullptr) { left[i] += out; right[i] += out; }
                 else left[i] += out;
             }

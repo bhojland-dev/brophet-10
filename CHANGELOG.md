@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- Louder: Brophet-10 now plays about 6 dB louder, so it is easier to hear when you use the Brophet-10 app on its own with a MIDI keyboard.
+- The output stage limits big chords more cleanly: single notes pass untouched, and only the loudest chords are softly limited.
+- Songs you already made with Brophet-10 will also play louder, so you may want to turn its track down a little.
+
 ## 0.1.0
 
 The first version of Brophet-10.
